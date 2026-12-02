@@ -62,7 +62,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *media-features
-      XMPP_MUC_MODULES: token_affiliation
+      XMPP_MUC_MODULES: token_affiliation,qiplus_conference_media
       XMPP_MODULES: qiplus_conference_media
       WAIT_FOR_HOST_DISABLE_AUTO_OWNERS: 1
       CONFERENCE_MEDIA_SERVICE_TOKEN: ${CONFERENCE_MEDIA_SERVICE_TOKEN:-}

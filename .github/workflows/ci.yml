@@ -147,7 +147,7 @@ jobs:
         ./gradlew :sdk:clean
         ./gradlew :sdk:assembleRelease
     - run: |
-        git config --global --add safe.directory /__w/jitsi-meet/jitsi-meet
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
         git clean -dfx
   ios-sdk-build:
     name: Build mobile SDK (iOS)

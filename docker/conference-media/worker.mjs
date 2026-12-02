@@ -40,7 +40,7 @@ const server = createServer(async (req, res) => {
         res.writeHead(status);
         res.end(JSON.stringify(body));
     };
-    if (req.url !== '/claim' || req.method !== 'POST') return reply(404);
+    if (req.method !== 'POST' || ![ '/claim', '/transcription-state' ].includes(req.url)) return reply(404);
     if (typeof req.headers.authorization !== 'string'
         || !timingSafeEqual(hash(req.headers.authorization), hash('Bearer ' + token))) {
         return reply(401);
@@ -54,9 +54,17 @@ const server = createServer(async (req, res) => {
             if (size > 4096) return reply(413);
             chunks.push(chunk);
         }
-        const { roomName, actorUid, kind } = JSON.parse(Buffer.concat(chunks).toString());
-        if (typeof roomName !== 'string' || !safeId.test(roomName)
-            || typeof actorUid !== 'string' || !safeId.test(actorUid)
+        const { roomName, actorUid, kind, id, signal } = JSON.parse(Buffer.concat(chunks).toString());
+        if (typeof roomName !== 'string' || !safeId.test(roomName)) return reply(400);
+        if (req.url === '/transcription-state') {
+            if (typeof id !== 'string' || !safeId.test(id)
+                || (signal !== undefined && ![ 'started', 'finished', 'failed' ].includes(signal))) {
+                return reply(400);
+            }
+            const result = await request(id + '/transcription-state', { roomName, signal });
+            return reply(result.status, result.body);
+        }
+        if (typeof actorUid !== 'string' || !safeId.test(actorUid)
             || ![ 'recording', 'transcription' ].includes(kind)) {
             return reply(400);
         }
@@ -90,7 +98,7 @@ async function exportFile(receipt, file, size, directory) {
         body: createReadStream(file),
         duplex: 'half',
         redirect: 'error',
-        signal: AbortSignal.timeout(25 * 60 * 1000)
+        signal: AbortSignal.timeout(receipt.kind === 'transcription' ? 30_000 : 25 * 60 * 1000)
     });
     if (response.ok || response.status === 412) {
         await rm(directory, { recursive: true, force: true });
@@ -173,13 +181,14 @@ async function collectTranscripts(receipts) {
     }
 }
 
-async function collect() {
+async function collect(kind, interval, collectFiles) {
     try {
         const receipts = [];
         for (const entry of await readdir(state)) {
             if (!entry.endsWith('.json')) continue;
             const file = join(state, entry);
             const receipt = await readJSON(file, 4096);
+            if (receipt?.kind !== kind) continue;
             if (Date.now() - receipt.startedAt > day) {
                 await rm(file, { force: true });
             } else {
@@ -187,11 +196,12 @@ async function collect() {
             }
         }
         receipts.sort((a, b) => b.startedAt - a.startedAt);
-        await Promise.all([ collectRecordings(receipts), collectTranscripts(receipts) ]);
+        await collectFiles(receipts);
     } catch {
         console.warn('Exportação indisponível. Nova tentativa agendada.');
     } finally {
-        setTimeout(collect, 5000).unref();
+        setTimeout(collect, interval, kind, interval, collectFiles).unref();
     }
 }
-void collect();
+void collect('recording', 5000, collectRecordings);
+void collect('transcription', 2000, collectTranscripts);

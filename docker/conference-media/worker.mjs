@@ -142,13 +142,13 @@ function textFor(transcript) {
     const rows = [ 'Transcrição da reunião' ];
     for (const event of transcript.events ?? []) {
         const text = event.transcript?.[0]?.text;
-        if (typeof text !== 'string' || event.is_interim) continue;
+        if (typeof text !== 'string' || !text.trim() || event.is_interim) continue;
         const name = String(event.participant?.name || 'Participante').replace(/[\r\n]/g, ' ');
         const seconds = Math.max(0, Math.floor((Number(event.timestamp) - Date.parse(transcript.start_time)) / 1000));
         const time = Number.isFinite(seconds) ? new Date(seconds * 1000).toISOString().slice(11, 19) + ' ' : '';
         rows.push(time + name + ' — ' + text);
     }
-    return rows.join('\n\n') + '\n';
+    return rows.length > 1 ? rows.join('\n\n') + '\n' : null;
 }
 
 async function collectTranscripts(receipts) {
@@ -171,8 +171,16 @@ async function collectTranscripts(receipts) {
                 && item.roomName.toLowerCase() === room
                 && startedAt >= item.startedAt - 2000 && startedAt <= item.startedAt + 2 * 60 * 1000);
             if (!receipt) continue;
-            const file = join(directory, 'transcription.txt');
             const text = textFor(transcript);
+            if (text === null) {
+                const result = await request(receipt.id + '/transcription-state', {
+                    roomName: receipt.roomName,
+                    signal: 'no_speech'
+                });
+                if (result.body?.stop === true) await rm(directory, { recursive: true, force: true });
+                continue;
+            }
+            const file = join(directory, 'transcription.txt');
             await writeFile(file, text, { mode: 0o600 });
             await exportFile(receipt, file, Buffer.byteLength(text), directory);
         } catch (error) {
@@ -203,5 +211,5 @@ async function collect(kind, interval, collectFiles) {
         setTimeout(collect, interval, kind, interval, collectFiles).unref();
     }
 }
-void collect('recording', 5000, collectRecordings);
+void collect('recording', 2000, collectRecordings);
 void collect('transcription', 2000, collectTranscripts);

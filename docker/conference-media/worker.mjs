@@ -98,7 +98,7 @@ async function exportFile(receipt, file, size, directory) {
         body: createReadStream(file),
         duplex: 'half',
         redirect: 'error',
-        signal: AbortSignal.timeout(25 * 60 * 1000)
+        signal: AbortSignal.timeout(receipt.kind === 'transcription' ? 30_000 : 25 * 60 * 1000)
     });
     if (response.ok || response.status === 412) {
         await rm(directory, { recursive: true, force: true });
@@ -181,13 +181,14 @@ async function collectTranscripts(receipts) {
     }
 }
 
-async function collect() {
+async function collect(kind, interval, collectFiles) {
     try {
         const receipts = [];
         for (const entry of await readdir(state)) {
             if (!entry.endsWith('.json')) continue;
             const file = join(state, entry);
             const receipt = await readJSON(file, 4096);
+            if (receipt?.kind !== kind) continue;
             if (Date.now() - receipt.startedAt > day) {
                 await rm(file, { force: true });
             } else {
@@ -195,11 +196,12 @@ async function collect() {
             }
         }
         receipts.sort((a, b) => b.startedAt - a.startedAt);
-        await Promise.all([ collectRecordings(receipts), collectTranscripts(receipts) ]);
+        await collectFiles(receipts);
     } catch {
         console.warn('Exportação indisponível. Nova tentativa agendada.');
     } finally {
-        setTimeout(collect, 5000).unref();
+        setTimeout(collect, interval, kind, interval, collectFiles).unref();
     }
 }
-void collect();
+void collect('recording', 5000, collectRecordings);
+void collect('transcription', 2000, collectTranscripts);

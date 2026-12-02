@@ -40,7 +40,7 @@ const server = createServer(async (req, res) => {
         res.writeHead(status);
         res.end(JSON.stringify(body));
     };
-    if (req.url !== '/claim' || req.method !== 'POST') return reply(404);
+    if (req.method !== 'POST' || ![ '/claim', '/transcription-state' ].includes(req.url)) return reply(404);
     if (typeof req.headers.authorization !== 'string'
         || !timingSafeEqual(hash(req.headers.authorization), hash('Bearer ' + token))) {
         return reply(401);
@@ -54,9 +54,17 @@ const server = createServer(async (req, res) => {
             if (size > 4096) return reply(413);
             chunks.push(chunk);
         }
-        const { roomName, actorUid, kind } = JSON.parse(Buffer.concat(chunks).toString());
-        if (typeof roomName !== 'string' || !safeId.test(roomName)
-            || typeof actorUid !== 'string' || !safeId.test(actorUid)
+        const { roomName, actorUid, kind, id, signal } = JSON.parse(Buffer.concat(chunks).toString());
+        if (typeof roomName !== 'string' || !safeId.test(roomName)) return reply(400);
+        if (req.url === '/transcription-state') {
+            if (typeof id !== 'string' || !safeId.test(id)
+                || (signal !== undefined && ![ 'started', 'finished', 'failed' ].includes(signal))) {
+                return reply(400);
+            }
+            const result = await request(id + '/transcription-state', { roomName, signal });
+            return reply(result.status, result.body);
+        }
+        if (typeof actorUid !== 'string' || !safeId.test(actorUid)
             || ![ 'recording', 'transcription' ].includes(kind)) {
             return reply(400);
         }

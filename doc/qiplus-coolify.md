@@ -77,9 +77,10 @@ tamanho real do objeto e publica o arquivo em Documentos.
 4. Configure o serviço de transcrição em português no Jigasi. Para Google
    Cloud Speech-to-Text, use as variáveis `GC_*`. Em desenvolvimento, o
    Jigasi também aceita um endpoint Vosk configurado nas variáveis do exemplo.
-5. Publique o frontend e, na Agenda, use **Gravação e transcrição nesta conta**
-   como webmaster para habilitar uma conta de teste. Entre pelo evento,
-   capture, encerre e confira os dois arquivos e a cota em Documentos.
+5. Publique o frontend. Os controles **Gravar** e **Transcrever** da Agenda
+   ficam disponíveis para quem pode moderar a reunião quando a integração
+   está configurada. Entre pelo evento, use os controles abaixo da sala,
+   encerre a captura e confira os arquivos e a cota em Documentos.
 
 Os volumes de gravações, transcrições e recibos guardam os arquivos em
 processamento entre reinícios. A exportação mantém os arquivos privados e

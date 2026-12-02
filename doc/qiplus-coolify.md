@@ -52,6 +52,41 @@ Set `ENABLE_GUESTS=1` only if unauthenticated guests are a deliberate product
 rule. Even then, keep room creation restricted by issuing JWTs only from the
 QIPLUS backend.
 
+## Gravações e transcrições
+
+Homologue a captura em uma instância separada do Conference, com a Agenda,
+o Checkout e o Firebase do mesmo ambiente. A Agenda emite o JWT com o UID
+autenticado e reserva a sala para o evento. O Checkout autoriza a captura,
+reserva a cota e emite a URL restrita ao arquivo. O Firebase contabiliza o
+tamanho real do objeto e publica o arquivo em Documentos.
+
+1. Publique as regras, os índices e as funções de Documentos do Firebase antes
+   do Checkout. Inclua `documentsStorageOnFinalize`, `documentsStorageOnDelete`,
+   `documentsPendingUploadsSweep` e `conferenceMediaSweep`. Confirme que o
+   `FIREBASE_STORAGE_BUCKET` do Checkout aponta para o bucket dos triggers.
+2. Publique os backends da Agenda e do Checkout. Gere um token exclusivo da
+   integração e configure `CONFERENCE_MEDIA_SERVICE_TOKEN` no Checkout e no
+   Conference. Use a URL HTTPS do Checkout do ambiente em
+   `CONFERENCE_MEDIA_API_URL`. O importador roda dentro da rede do Compose.
+3. No Compose do Conference, selecione o perfil `media` e defina
+   `ENABLE_RECORDING=1` e `ENABLE_TRANSCRIPTIONS=1`. Passe as quatro senhas
+   XMPP do Jibri e do Jigasi definidas no exemplo de ambiente. Mantenha
+   `CONFERENCE_MAX_CAPTURE_MINUTES` no Checkout alinhado a
+   `JIBRI_USAGE_TIMEOUT` no Conference. Ajuste a quantidade de capturas
+   simultâneas à capacidade dos contêineres.
+4. Configure o serviço de transcrição em português no Jigasi. Para Google
+   Cloud Speech-to-Text, use as variáveis `GC_*`. Em desenvolvimento, o
+   Jigasi também aceita um endpoint Vosk configurado nas variáveis do exemplo.
+5. Publique o frontend e, na Agenda, use **Gravação e transcrição nesta conta**
+   como webmaster para habilitar uma conta de teste. Entre pelo evento,
+   capture, encerre e confira os dois arquivos e a cota em Documentos.
+
+Os volumes de gravações, transcrições e recibos guardam os arquivos em
+processamento entre reinícios. A exportação mantém os arquivos privados e
+usa URLs de escrita de escopo limitado. O painel mostra **Aguardando espaço
+em Documentos** quando falta cota para concluir o envio. O importador tenta
+novamente até o prazo de limpeza do temporário.
+
 ## Branding and image workflow
 
 The GitHub Actions workflow compiles this fork with the `Dockerfile` and

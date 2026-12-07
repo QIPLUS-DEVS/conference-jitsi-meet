@@ -57,7 +57,7 @@ export async function processTracks(directory, startedAt) {
     for (const file of files.sort()) {
         if (!/^[0-9a-f-]{36}\.json$/.test(file)) continue;
         const base = join(directory, file.slice(0, -5));
-        const { name, rate, start } = JSON.parse(await readFile(base + '.json', 'utf8'));
+        const { name, rate, start, trackId } = JSON.parse(await readFile(base + '.json', 'utf8'));
         if (!await exists(base + '.result')) {
             const pcm = await readFile(base + '.pcm');
             await atomic(base + '.result', await transcribe(pcm, rate));
@@ -65,11 +65,33 @@ export async function processTracks(directory, startedAt) {
         await rm(base + '.pcm', { force: true });
         const segments = JSON.parse(await readFile(base + '.result', 'utf8'));
         for (const segment of segments) {
-            events.push({ timestamp: start + segment.start, participant: { name },
-                transcript: [ { text: segment.text.replace(/[\r\n]+/g, ' ') } ] });
+            events.push({ timestamp: start + segment.start, end: start + (segment.end ?? segment.start),
+                track: trackId || file, name, text: segment.text.replace(/[\r\n]+/g, ' ') });
         }
     }
-    return { start_time: new Date(startedAt).toISOString(), events: events.sort((a, b) => a.timestamp - b.timestamp) };
+    return { start_time: new Date(startedAt).toISOString(), events: groupSpeech(events) };
+}
+
+// Keep the order of turns. A display name alone never establishes speaker identity.
+export function groupSpeech(events) {
+    const turns = [];
+    for (const part of events.sort((a, b) => a.timestamp - b.timestamp)) {
+        if (!part.text.trim()) continue;
+        const last = turns.at(-1);
+        const text = last?.transcript[0].text;
+        const complete = /[.!?…]["'”)]?$/.test(text);
+        const gap = part.timestamp - last?.end;
+        if (last && last.track === part.track && last.participant.name === part.name
+            && gap <= (complete ? 1100 : 2400) && text.length < (complete ? 260 : 480)
+            && part.timestamp - last.timestamp < 45000) {
+            last.transcript[0].text += ' ' + part.text.trim();
+            last.end = Math.max(last.end, part.end);
+        } else {
+            turns.push({ timestamp: part.timestamp, end: part.end, track: part.track,
+                participant: { name: part.name }, transcript: [ { text: part.text.trim() } ] });
+        }
+    }
+    return turns;
 }
 
 export async function collectLocal(receipts, request, publish) {

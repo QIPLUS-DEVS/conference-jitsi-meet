@@ -11,7 +11,7 @@ process.env.WHISPER_KEY = key.toString('hex');
 process.env.WHISPER_URL = 'http://whisper.invalid';
 process.env.TRANSCRIPT_DIRECTORY = root;
 process.env.LOCAL_TRANSCRIPTION = '1';
-const { collectLocal, openCapture, processTracks, transcribe } = await import('../local.mjs');
+const { collectLocal, groupSpeech, openCapture, processTracks, transcribe } = await import('../local.mjs');
 after(() => rm(root, { recursive: true, force: true }));
 
 function reply(body, text) {
@@ -65,4 +65,18 @@ test('recusa uma resposta de outro trecho, mesmo com a chave correta', async t =
     });
     assert.deepEqual(await transcribe(Buffer.from('pcm!'), 48000), []);
     await assert.rejects(transcribe(Buffer.from('pcm!'), 48000), /authenticate/i);
+});
+
+test('liga continuações sem juntar homônimos, interrupções ou pausas longas', () => {
+    const part = (track, timestamp, end, text) => ({ track, timestamp, end, text, name: 'Alex' });
+    const turns = groupSpeech([
+        part('one', 5000, 5600, 'retomando.'),
+        part('one', 1000, 2400, 'Fiz um teste'),
+        part('two', 4300, 4800, 'Sim.'),
+        part('one', 2600, 4200, 'e funcionou.'),
+        part('one', 9000, 9200, 'Próximo assunto.')
+    ]);
+    assert.deepEqual(turns.map(t => [ t.timestamp, t.transcript[0].text ]), [
+        [ 1000, 'Fiz um teste e funcionou.' ], [ 4300, 'Sim.' ], [ 5000, 'retomando.' ], [ 9000, 'Próximo assunto.' ]
+    ]);
 });

@@ -46,6 +46,8 @@ services:
     profiles: ['local-transcription']
     build:
       context: ./docker/conference-media/whisper
+      args:
+        WHISPER_MODEL: ${WHISPER_MODEL:-turbo}
     restart: unless-stopped
     cpus: 3.0
     cpu_shares: 128

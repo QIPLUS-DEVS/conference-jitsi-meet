@@ -44,9 +44,11 @@ def recognize(data, rate, limit):
         output.setparams((1, 2, rate, 0, "NONE", ""))
         output.writeframes(data)
     stream.seek(0)
-    segments, _ = model.transcribe(stream, language="pt", vad_filter=True, beam_size=3,
+    segments, _ = model.transcribe(stream, language="pt", vad_filter=True, beam_size=5,
+                                   temperature=0.0, word_timestamps=True,
+                                   vad_parameters={"threshold": 0.35, "speech_pad_ms": 550},
                                    condition_on_previous_text=False, task="transcribe")
-    return [{"start": round(s.start * 1000), "text": s.text.strip()}
+    return [{"start": round(s.start * 1000), "end": round(s.end * 1000), "text": s.text.strip()}
             for s in segments if s.text.strip()]
 
 

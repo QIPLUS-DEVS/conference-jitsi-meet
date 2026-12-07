@@ -88,6 +88,30 @@ usa URLs de escrita de escopo limitado. O painel mostra **Aguardando espaço
 em Documentos** quando falta cota para concluir o envio. O importador tenta
 novamente até o prazo de limpeza do temporário.
 
+### Jibri em servidor dedicado
+
+Crie uma segunda aplicação Compose no Coolify com o mesmo repositório e a
+mesma revisão. Use uma rede privada roteável entre os dois servidores.
+
+1. No servidor de gravação, selecione `/docker-compose.recorder.yml`. Defina
+   `CONFERENCE_PUBLIC_URL` com a origem HTTPS do Jitsi e `CONFERENCE_PRIVATE_IP`
+   com o IP privado do servidor da reunião. Reutilize `JIBRI_XMPP_PASSWORD`,
+   `JIBRI_RECORDER_PASSWORD`, `JITSI_IMAGE_VERSION`, `JIBRI_USAGE_TIMEOUT`,
+   `CONFERENCE_MEDIA_API_URL` e `CONFERENCE_MEDIA_SERVICE_TOKEN` do Conference.
+   O padrão de vídeo é 720p a 15 fps. Ajuste `JIBRI_RECORDING_FRAMERATE` se necessário.
+2. No servidor da reunião, configure `CONFERENCE_PRIVATE_IP` com seu próprio
+   IP privado e `RECORDER_PRIVATE_IP` com o IP privado do gravador. O proxy
+   aceita conexões TCP na porta 5222 apenas desse gravador. Mantenha o Jigasi
+   e as credenciais de transcrição no servidor da reunião.
+3. Aguarde o fim das capturas antes da troca. Substitua o perfil `media`
+   por `remote-media`, publique o Conference e confirme a saída do Jibri local.
+   Publique a segunda aplicação e confira o registro do Jibri no Jicofo.
+   Teste uma gravação com transcrição e confira os dois arquivos na conta
+   de origem. O gravador valida a assinatura da sala e da captura e envia
+   o MP4 diretamente ao Storage. Os volumes são locais a cada máquina.
+4. Para voltar ao modo local, aguarde os envios, pare o Jibri remoto e
+   restaure o perfil `media` no Conference. Preserve os volumes durante a troca.
+
 ## Branding and image workflow
 
 The GitHub Actions workflow compiles this fork with the `Dockerfile` and

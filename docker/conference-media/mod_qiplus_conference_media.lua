@@ -82,7 +82,11 @@ module:hook('pre-iq/full', function(event)
         return true;
     end
     jibri.attr.app_data = json.encode({
-        file_recording_metadata = { qiplus_capture_id = capture.id };
+        file_recording_metadata = {
+            qiplus_capture_id = capture.id;
+            qiplus_room = room;
+            qiplus_proof = capture.recordingProof;
+        };
     });
 end, 50);
 

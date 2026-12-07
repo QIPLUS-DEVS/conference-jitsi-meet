@@ -45,6 +45,7 @@ public final class LocalTranscriptionService extends AbstractTranscriptionServic
     static final class Track implements StreamingRecognitionSession {
         private final Supplier<String> speaker;
         private final Claim claim;
+        private final String trackId = UUID.randomUUID().toString();
         private final Path directory;
         private final List<TranscriptionListener> listeners = new ArrayList<>();
         private Path file;
@@ -66,6 +67,36 @@ public final class LocalTranscriptionService extends AbstractTranscriptionServic
             listeners.forEach(TranscriptionListener::completed);
         }
 
+        // Prefer a quiet stretch before the transport limit. 16-bit little-endian mono.
+        static int pauseOffset(byte[] audio, int hz) {
+            int quiet = 0;
+            for (int i = 0; i + 1 < audio.length; i += 2) {
+                int sample = (audio[i + 1] << 8) | (audio[i] & 255);
+                quiet = Math.abs(sample) < 320 ? quiet + 1 : 0;
+                if (quiet >= hz / 8) return i + 2 - (quiet / 2) * 2;
+            }
+            return -1;
+        }
+
+        private void append(byte[] audio, int from, int to, int hz, long start) throws IOException {
+            if (from == to) return;
+            if (file == null) {
+                if (Files.getFileStore(directory).getUsableSpace() < 1073741824L)
+                    throw new IOException("Low disk space");
+                String base = UUID.randomUUID().toString();
+                file = directory.resolve(base + ".pcm");
+                rate = hz;
+                bytes = 0;
+                Files.writeString(directory.resolve(base + ".json"), JSON.toJson(Map.of(
+                    "name", Objects.toString(speaker.get(), "Participante"), "trackId", trackId,
+                    "start", Math.max(claim.startedAt(), start), "rate", hz)));
+            }
+            try (var out = Files.newOutputStream(file, StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
+                out.write(audio, from, to - from);
+            }
+            bytes += to - from;
+        }
+
         public synchronized void sendRequest(TranscriptionRequest request) {
             long now = System.currentTimeMillis();
             if (closed || now > claim.startedAt() + claim.maxMinutes() * 60000L) return;
@@ -79,20 +110,17 @@ public final class LocalTranscriptionService extends AbstractTranscriptionServic
                     || format.getEndian() == 1 || hz < 8000 || hz > 48000 || audio.length > hz * 2)
                     throw new IOException("Unexpected PCM format");
                 long ms = audio.length * 500L / hz;
-                if (file == null || rate != hz || now - last > ms + 500 || bytes + audio.length > hz * 56L) {
-                    if (Files.getFileStore(directory).getUsableSpace() < 1073741824L)
-                        throw new IOException("Low disk space");
-                    String base = UUID.randomUUID().toString();
-                    file = directory.resolve(base + ".pcm");
-                    rate = hz;
-                    bytes = 0;
-                    Files.writeString(directory.resolve(base + ".json"), JSON.toJson(Map.of(
-                        "name", Objects.toString(speaker.get(), "Participante"),
-                        "start", Math.max(claim.startedAt(), now - ms), "rate", hz)));
+                if (rate != hz || now - last > ms + 500) file = null;
+                int split = file != null && bytes >= hz * 40L ? pauseOffset(audio, hz) : -1;
+                if (file != null && bytes + audio.length > hz * 56L && (split < 0 || bytes + split > hz * 56L))
+                    split = 0;
+                if (split >= 0) {
+                    append(audio, 0, split, hz, now - ms);
+                    file = null;
                 }
-                Files.write(file, audio, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                int offset = Math.max(0, split);
+                append(audio, offset, audio.length, hz, now - ms + offset * 500L / hz);
                 last = now;
-                bytes += audio.length;
             } catch (IOException e) {
                 try { Files.createFile(directory.resolve(".failed")); } catch (IOException ignored) {}
                 System.err.println("Local transcription audio write failed");

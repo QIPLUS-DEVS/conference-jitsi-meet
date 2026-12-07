@@ -3,7 +3,7 @@ import { createReadStream } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { cleanup, collectLocal, local, openCapture } from './local.mjs';
+import { cleanup, collectLocal, local, openCapture, revokeGrant } from './local.mjs';
 
 const token = process.env.CONFERENCE_MEDIA_SERVICE_TOKEN;
 const api = process.env.CONFERENCE_MEDIA_API_URL?.replace(/\/$/, '');
@@ -85,6 +85,7 @@ const server = createServer(async (req, res) => {
             if (matched && signal === 'failed' && result.status === 200) await cleanup(receipt);
             if (queued && result.status === 200 && !receipt.endedAt) {
                 await writeFile(join(transcripts, 'local-' + id, '.closed'), '');
+                await revokeGrant(receipt);
                 await saveReceipt({ ...receipt, endedAt: Date.now() });
             }
             return reply(result.status, result.body);

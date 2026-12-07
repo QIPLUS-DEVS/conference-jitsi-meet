@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -11,7 +11,7 @@ process.env.WHISPER_KEY = key.toString('hex');
 process.env.WHISPER_URL = 'http://whisper.invalid';
 process.env.TRANSCRIPT_DIRECTORY = root;
 process.env.LOCAL_TRANSCRIPTION = '1';
-const { collectLocal, groupSpeech, openCapture, processTracks, transcribe } = await import('../local.mjs');
+const { cleanup, revokeGrant, collectLocal, groupSpeech, openCapture, processTracks, transcribe } = await import('../local.mjs');
 after(() => rm(root, { recursive: true, force: true }));
 
 function reply(body, text) {
@@ -79,4 +79,20 @@ test('liga continuações sem juntar homônimos, interrupções ou pausas longas
     assert.deepEqual(turns.map(t => [ t.timestamp, t.transcript[0].text ]), [
         [ 1000, 'Fiz um teste e funcionou.' ], [ 4300, 'Sim.' ], [ 5000, 'retomando.' ], [ 9000, 'Próximo assunto.' ]
     ]);
+});
+
+test('encerra a autorização sem apagar o áudio pendente nem afetar a próxima captura da sala', async () => {
+    const first = { id: 'first', roomName: 'Restart', startedAt: Date.now(), maxMinutes: 60 };
+    const second = { ...first, id: 'second' };
+    const path = join(root, '.claim-restart');
+    await openCapture(first);
+    await writeFile(join(root, 'local-first', 'pending.pcm'), 'pending');
+    await revokeGrant(first);
+    await assert.rejects(readFile(path), { code: 'ENOENT' });
+    assert.equal(await readFile(join(root, 'local-first', 'pending.pcm'), 'utf8'), 'pending');
+    await openCapture(second);
+    await cleanup(first);
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).id, second.id);
+    await cleanup(second);
+    await assert.rejects(readFile(path), { code: 'ENOENT' });
 });

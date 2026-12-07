@@ -19,16 +19,34 @@ async function atomic(path, value) {
     await rename(path + '.tmp', path);
 }
 
+// One worker owns the volume. Serialize grant replacement and conditional removal
+// so a late close cannot unlink a subsequent capture in the same room.
+let grants = Promise.resolve();
+function updateGrant(operation) {
+    const result = grants.then(operation);
+    grants = result.catch(() => {});
+    return result;
+}
+
+export function revokeGrant(receipt) {
+    return updateGrant(async () => {
+        const path = grant(receipt);
+        if (await exists(path) && JSON.parse(await readFile(path, 'utf8')).id === receipt.id) await rm(path, { force: true });
+    });
+}
+
 export async function openCapture(receipt) {
     const { id, startedAt, maxMinutes } = receipt;
     const directory = folder(receipt);
     await mkdir(directory, { mode: 0o700 });
     const { uid, gid } = await stat(root); // Owned by Jigasi after its init script.
     await chown(directory, uid, gid);
-    const path = grant(receipt);
-    await writeFile(path + '.tmp', JSON.stringify({ id, startedAt, maxMinutes }), { mode: 0o600 });
-    await chown(path + '.tmp', uid, gid);
-    await rename(path + '.tmp', path);
+    await updateGrant(async () => {
+        const path = grant(receipt);
+        await writeFile(path + '.tmp', JSON.stringify({ id, startedAt, maxMinutes }), { mode: 0o600 });
+        await chown(path + '.tmp', uid, gid);
+        await rename(path + '.tmp', path);
+    });
 }
 
 export async function transcribe(pcm, rate) {
@@ -120,7 +138,5 @@ export async function collectLocal(receipts, request, publish) {
 
 export async function cleanup(receipt) {
     await rm(folder(receipt), { recursive: true, force: true });
-    // Do not remove a newer grant for the same meeting.
-    const path = grant(receipt);
-    if (await exists(path) && JSON.parse(await readFile(path, 'utf8')).id === receipt.id) await rm(path, { force: true });
+    await revokeGrant(receipt);
 }

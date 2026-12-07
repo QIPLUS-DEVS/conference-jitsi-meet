@@ -20,7 +20,11 @@ if module.host == muc_domain then
             or event.stanza:get_child('transcription-status');
         local status = extension and extension.attr.status and extension.attr.status:lower();
         if status == 'on' then
-            active.started = true;
+            if not active.started then
+                active.started = true;
+                -- Report immediately without creating another polling timer.
+                module:add_timer(0, function() active.check(); end);
+            end
         elseif status == 'off' then
             active.ended = true;
         end
@@ -143,6 +147,55 @@ local function check_transcription(active)
     return 3;
 end
 
+local function begin_transcription(room, uid, room_jid, session, presence)
+    local capture = room and claim(room, uid, 'transcription');
+    if capture then
+        local now = os.time();
+        local active = {
+            id = capture.id; room = room; room_jid = room_jid; origin = session; presence = presence;
+            start_deadline = now + 120; expires = now + capture.maxMinutes * 60;
+        };
+        active.check = function() check_transcription(active); end;
+        transcriptions[room_jid] = active;
+        module:add_timer(3, function()
+            return check_transcription(active);
+        end);
+        module:add_timer(capture.maxMinutes * 60, function()
+            if transcriptions[room_jid] == active then clear_transcription(active); end
+        end);
+        return true;
+    end
+    return false;
+end
+
+-- Jitsi can dial again without sending a changed presence after a server-side stop.
+-- Authorize the new capture before the focus invites Jigasi, even on this path.
+module:hook('pre-iq/full', function(event)
+    local stanza = event.stanza;
+    local dial = stanza:get_child('dial', 'urn:xmpp:rayo:1');
+    if stanza.attr.type ~= 'set' or not dial or (dial.attr.to or ''):lower() ~= 'jitsi_meet_transcribe' then
+        return;
+    end
+    local room, uid = identity(event);
+    local room_jid = room and jid.bare(stanza.attr.to);
+    local muc_host = prosody.hosts[muc_domain];
+    local muc = muc_host and muc_host.modules.muc;
+    local meeting = room_jid and muc and muc.get_room_from_jid(room_jid);
+    local header = dial:get_child('header', 'urn:xmpp:rayo:1');
+    if meeting and meeting:get_occupant_jid(stanza.attr.from) and jid.resource(stanza.attr.to) == 'focus'
+        and header and header.attr.name == 'JvbRoomName' and header.attr.value == room_jid then
+        local current = transcriptions[room_jid];
+        if current then
+            if current.origin == event.origin and not current.stopping and not current.ended
+                and current.expires > os.time() then return; end
+        elseif begin_transcription(room, uid, room_jid, event.origin, nil) then
+            return;
+        end
+    end
+    event.origin.send(st.error_reply(stanza, 'auth', 'forbidden'));
+    return true;
+end, 50);
+
 local function gate_transcription(event)
     local stanza = event.stanza;
     local request = stanza:get_child(transcription_tag);
@@ -166,21 +219,7 @@ local function gate_transcription(event)
         return;
     end
 
-    local capture = room and claim(room, uid, 'transcription');
-    if capture then
-        local now = os.time();
-        local active = {
-            id = capture.id; room = room; room_jid = room_jid; origin = session; presence = st.clone(stanza);
-            start_deadline = now + 120; expires = now + capture.maxMinutes * 60;
-        };
-        transcriptions[room_jid] = active;
-        module:add_timer(3, function()
-            return check_transcription(active);
-        end);
-        module:add_timer(capture.maxMinutes * 60, function()
-            if transcriptions[room_jid] == active then clear_transcription(active); end
-        end);
-    else
+    if current or not room or not begin_transcription(room, uid, room_jid, session, st.clone(stanza)) then
         stanza:remove_children(transcription_tag);
     end
 end

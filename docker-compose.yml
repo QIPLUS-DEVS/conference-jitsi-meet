@@ -162,8 +162,22 @@ services:
       - conference-recordings:/config/recordings
       - ./docker/conference-media/finalize-recording.sh:/opt/qiplus/finalize-recording.sh:ro
 
+  # Only publish XMPP on the VPC interface for the dedicated recorder.
+  recorder-xmpp:
+    profiles: ['remote-media']
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    depends_on:
+      - prosody
+    environment:
+      RECORDER_PRIVATE_IP: ${RECORDER_PRIVATE_IP:-127.0.0.1}
+    ports:
+      - '${CONFERENCE_PRIVATE_IP:-127.0.0.1}:5222:5222'
+    volumes:
+      - ./docker/conference-media/recorder-xmpp.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+
   transcriber:
-    profiles: ['media']
+    profiles: ['media', 'remote-media']
     image: jitsi/jigasi:${JITSI_IMAGE_VERSION:-stable-10888}
     restart: unless-stopped
     entrypoint:
@@ -195,7 +209,7 @@ services:
       - ./docker/conference-media/custom-sip-communicator.properties:/opt/qiplus/transcriber.properties:ro
 
   conference-media-worker:
-    profiles: ['media']
+    profiles: ['media', 'remote-media']
     image: node:22-alpine
     restart: unless-stopped
     command: ['node', '/opt/qiplus/worker.mjs']

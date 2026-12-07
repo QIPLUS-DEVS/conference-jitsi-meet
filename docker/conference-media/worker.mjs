@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -7,6 +7,7 @@ import { join } from 'node:path';
 const token = process.env.CONFERENCE_MEDIA_SERVICE_TOKEN;
 const api = process.env.CONFERENCE_MEDIA_API_URL?.replace(/\/$/, '');
 if (!token || !api) throw new Error('Configure o token e a URL da API de captura.');
+const recorderOnly = process.env.CONFERENCE_WORKER_MODE === 'recorder';
 const state = '/state';
 const recordings = '/media/recordings';
 const transcripts = '/media/transcripts';
@@ -15,7 +16,21 @@ const maxTranscriptBytes = 16 * 1024 * 1024;
 const safeId = /^[A-Za-z0-9_-]{1,256}$/;
 const hash = value => createHash('sha256').update(value).digest();
 
-await mkdir(state, { recursive: true, mode: 0o700 });
+// The remote recorder has no access to the meeting host's receipt volume.
+function recordingProof(id, roomName) {
+    return createHmac('sha256', token).update('recording:' + id + ':' + roomName).digest('hex');
+}
+
+function remoteReceipt(metadata) {
+    const { qiplus_capture_id: id, qiplus_room: roomName, qiplus_proof: proof } = metadata;
+    if (typeof id !== 'string' || !safeId.test(id) || typeof roomName !== 'string' || !safeId.test(roomName)
+        || typeof proof !== 'string' || !timingSafeEqual(hash(proof), hash(recordingProof(id, roomName)))) {
+        return null;
+    }
+    return { id, roomName, kind: 'recording' };
+}
+
+if (!recorderOnly) await mkdir(state, { recursive: true, mode: 0o700 });
 
 async function request(path, body) {
     const response = await fetch(api + '/internal/conference-media/' + path, {
@@ -73,13 +88,14 @@ const server = createServer(async (req, res) => {
         const capture = result.body;
         if (typeof capture?.id !== 'string' || !safeId.test(capture.id)) return reply(502);
         await saveReceipt({ ...capture, roomName, kind });
+        if (kind === 'recording') capture.recordingProof = recordingProof(capture.id, roomName);
         return reply(200, capture);
     } catch {
         return reply(503);
     }
 });
 server.requestTimeout = 10_000;
-server.listen(8080, '0.0.0.0');
+if (!recorderOnly) server.listen(8080, '0.0.0.0');
 
 async function exportFile(receipt, file, size, directory) {
     const result = await request(receipt.id + '/upload', { roomName: receipt.roomName, size });
@@ -121,8 +137,9 @@ async function collectRecordings(receipts) {
                 await rm(directory, { recursive: true, force: true });
                 continue;
             }
-            const { qiplus_capture_id: id } = await readJSON(join(directory, 'metadata.json'), 1024 * 1024) || {};
-            const receipt = receipts.find(item => item.id === id && item.kind === 'recording');
+            const metadata = await readJSON(join(directory, 'metadata.json'), 1024 * 1024) || {};
+            const receipt = recorderOnly ? remoteReceipt(metadata)
+                : receipts.find(item => item.id === metadata.qiplus_capture_id && item.kind === 'recording');
             if (!receipt) continue;
             const entries = await readdir(directory, { withFileTypes: true });
             const output = entries.find(item => item.isFile() && item.name.endsWith('.mp4'));
@@ -192,7 +209,7 @@ async function collectTranscripts(receipts) {
 async function collect(kind, interval, collectFiles) {
     try {
         const receipts = [];
-        for (const entry of await readdir(state)) {
+        for (const entry of recorderOnly ? [] : await readdir(state)) {
             if (!entry.endsWith('.json')) continue;
             const file = join(state, entry);
             const receipt = await readJSON(file, 4096);
@@ -208,8 +225,8 @@ async function collect(kind, interval, collectFiles) {
     } catch {
         console.warn('Exportação indisponível. Nova tentativa agendada.');
     } finally {
-        setTimeout(collect, interval, kind, interval, collectFiles).unref();
+        setTimeout(collect, interval, kind, interval, collectFiles);
     }
 }
 void collect('recording', 2000, collectRecordings);
-void collect('transcription', 2000, collectTranscripts);
+if (!recorderOnly) void collect('transcription', 2000, collectTranscripts);

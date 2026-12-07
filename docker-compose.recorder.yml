@@ -1,0 +1,45 @@
+# Separate Coolify application on the recording host, in the Conference VPC.
+services:
+  jibri:
+    image: jitsi/jibri:${JITSI_IMAGE_VERSION:-stable-10888}
+    restart: unless-stopped
+    cap_add:
+      - SYS_ADMIN
+    shm_size: '2gb'
+    environment:
+      XMPP_SERVER: ${CONFERENCE_PRIVATE_IP:?Set the Conference VPC address}
+      XMPP_DOMAIN: meet.jitsi
+      XMPP_AUTH_DOMAIN: auth.meet.jitsi
+      XMPP_MUC_DOMAIN: conference.meet.jitsi
+      XMPP_INTERNAL_MUC_DOMAIN: internal.auth.meet.jitsi
+      XMPP_HIDDEN_DOMAIN: hidden.meet.jitsi
+      PUBLIC_URL: ${CONFERENCE_PUBLIC_URL:?Set the Conference HTTPS origin}
+      TZ: ${TZ:-America/Sao_Paulo}
+      DISPLAY: ':0'
+      JIBRI_XMPP_PASSWORD: ${JIBRI_XMPP_PASSWORD:?Missing XMPP password}
+      JIBRI_RECORDER_PASSWORD: ${JIBRI_RECORDER_PASSWORD:?Missing recorder password}
+      JIBRI_USAGE_TIMEOUT: ${JIBRI_USAGE_TIMEOUT:-1h}
+      JIBRI_RECORDING_RESOLUTION: 1280x720
+      JIBRI_RECORDING_FRAMERATE: ${JIBRI_RECORDING_FRAMERATE:-15}
+      JIBRI_RECORDING_VIDEO_ENCODE_PRESET_RECORDING: ultrafast
+      JIBRI_FINALIZE_RECORDING_SCRIPT_PATH: /opt/qiplus/finalize-recording.sh
+    volumes:
+      - jitsi-jibri:/config
+      - conference-recordings:/config/recordings
+      - ./docker/conference-media/finalize-recording.sh:/opt/qiplus/finalize-recording.sh:ro
+
+  recording-uploader:
+    image: node:22-alpine
+    restart: unless-stopped
+    command: ['node', '/opt/qiplus/worker.mjs']
+    environment:
+      CONFERENCE_WORKER_MODE: recorder
+      CONFERENCE_MEDIA_API_URL: ${CONFERENCE_MEDIA_API_URL:?Missing media API URL}
+      CONFERENCE_MEDIA_SERVICE_TOKEN: ${CONFERENCE_MEDIA_SERVICE_TOKEN:?Missing media token}
+    volumes:
+      - conference-recordings:/media/recordings
+      - ./docker/conference-media/worker.mjs:/opt/qiplus/worker.mjs:ro
+
+volumes:
+  jitsi-jibri:
+  conference-recordings:

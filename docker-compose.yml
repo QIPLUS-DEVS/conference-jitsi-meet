@@ -178,14 +178,14 @@ services:
 
   transcriber:
     profiles: ['media', 'remote-media']
-    image: jitsi/jigasi:${JITSI_IMAGE_VERSION:-stable-10888}
+    build:
+      context: ./docker/conference-media/capture
+      args:
+        JITSI_IMAGE_VERSION: ${JITSI_IMAGE_VERSION:-stable-10888}
     restart: unless-stopped
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - cp /opt/qiplus/transcriber.properties /config/custom-sip-communicator.properties && exec /init
     environment:
       <<: *media-xmpp
+      LOCAL_TRANSCRIPTION: ${LOCAL_TRANSCRIPTION:-0}
       JIGASI_MODE: transcriber
       JIGASI_XMPP_PASSWORD: ${JIGASI_XMPP_PASSWORD:-}
       JIGASI_TRANSCRIBER_PASSWORD: ${JIGASI_TRANSCRIBER_PASSWORD:-}
@@ -214,6 +214,9 @@ services:
     restart: unless-stopped
     command: ['node', '/opt/qiplus/worker.mjs']
     environment:
+      LOCAL_TRANSCRIPTION: ${LOCAL_TRANSCRIPTION:-0}
+      WHISPER_URL: http://${RECORDER_PRIVATE_IP:-127.0.0.1}:8091
+      WHISPER_KEY: ${WHISPER_KEY:-}
       CONFERENCE_MEDIA_API_URL: ${CONFERENCE_MEDIA_API_URL:-}
       CONFERENCE_MEDIA_SERVICE_TOKEN: ${CONFERENCE_MEDIA_SERVICE_TOKEN:-}
     volumes:
@@ -221,6 +224,7 @@ services:
       - conference-recordings:/media/recordings
       - conference-transcripts:/media/transcripts
       - ./docker/conference-media/worker.mjs:/opt/qiplus/worker.mjs:ro
+      - ./docker/conference-media/local.mjs:/opt/qiplus/local.mjs:ro
 
 volumes:
   jitsi-web:

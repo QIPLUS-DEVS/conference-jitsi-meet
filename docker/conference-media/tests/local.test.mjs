@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+
+const root = await mkdtemp(join(tmpdir(), 'local-asr-'));
+const key = randomBytes(32);
+process.env.WHISPER_KEY = key.toString('hex');
+process.env.WHISPER_URL = 'http://whisper.invalid';
+process.env.TRANSCRIPT_DIRECTORY = root;
+process.env.LOCAL_TRANSCRIPTION = '1';
+const { collectLocal, openCapture, processTracks, transcribe } = await import('../local.mjs');
+after(() => rm(root, { recursive: true, force: true }));
+
+function reply(body, text) {
+    const nonce = body.subarray(0, 12);
+    const decoder = createDecipheriv('aes-256-gcm', key, nonce);
+    decoder.setAAD(Buffer.from('audio-v1'));
+    decoder.setAuthTag(body.subarray(-16));
+    const data = Buffer.concat([ decoder.update(body.subarray(12, -16)), decoder.final() ]);
+    assert.equal(data.readUInt32BE(8), 48000);
+    assert.equal(data.subarray(12).toString(), 'pcm!');
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, iv);
+    cipher.setAAD(Buffer.concat([ Buffer.from('text-v1'), nonce ]));
+    return new Response(Buffer.concat([ iv, cipher.update(JSON.stringify(text)), cipher.final(), cipher.getAuthTag() ]));
+}
+
+test('retoma sem repetir áudio, ordena participantes e aguarda o fim da captura', async t => {
+    const receipt = { id: 'a', roomName: 'room', startedAt: Date.now() - 30000, maxMinutes: 60, local: true };
+    await openCapture(receipt);
+    const dir = join(root, 'local-a');
+    const ids = [ randomUUID(), randomUUID() ].sort();
+    for (const [ i, id ] of ids.entries()) {
+        await writeFile(join(dir, id + '.json'), JSON.stringify({
+            name: i ? 'Ana' : 'João', start: receipt.startedAt + (i ? 1000 : 5000), rate: 48000
+        }));
+        await writeFile(join(dir, id + '.pcm'), 'pcm!');
+    }
+    let count = 0;
+    t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+        if (++count === 2) return new Response('', { status: 503 });
+        return reply(body, [ { start: 100, text: 'Olá' } ]);
+    });
+    await collectLocal([ receipt ], assert.fail, assert.fail);
+    assert.equal(count, 0);
+    await assert.rejects(processTracks(dir, receipt.startedAt), /503/);
+    assert.equal((await readdir(dir)).filter(p => p.endsWith('.pcm')).length, 1);
+    receipt.endedAt = Date.now() - 6000;
+    let result;
+    await collectLocal([ receipt ], assert.fail, async (_, __, transcript) => { result = transcript; });
+    assert.equal(count, 3);
+    assert.deepEqual(result.events.map(e => [ e.participant.name, e.timestamp - receipt.startedAt ]),
+        [ [ 'Ana', 1100 ], [ 'João', 5100 ] ]);
+    assert.equal((await readdir(dir)).filter(p => p.endsWith('.pcm')).length, 0);
+});
+
+test('recusa uma resposta de outro trecho, mesmo com a chave correta', async t => {
+    let previous;
+    t.mock.method(globalThis, 'fetch', async (_, { body }) => {
+        previous ??= reply(body, []);
+        return previous.clone();
+    });
+    assert.deepEqual(await transcribe(Buffer.from('pcm!'), 48000), []);
+    await assert.rejects(transcribe(Buffer.from('pcm!'), 48000), /authenticate/i);
+});

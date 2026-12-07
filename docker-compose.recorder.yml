@@ -38,8 +38,31 @@ services:
       CONFERENCE_MEDIA_SERVICE_TOKEN: ${CONFERENCE_MEDIA_SERVICE_TOKEN:?Missing media token}
     volumes:
       - conference-recordings:/media/recordings
+      - recorder-activity:/activity
       - ./docker/conference-media/worker.mjs:/opt/qiplus/worker.mjs:ro
+      - ./docker/conference-media/local.mjs:/opt/qiplus/local.mjs:ro
+
+  whisper:
+    profiles: ['local-transcription']
+    build:
+      context: ./docker/conference-media/whisper
+    restart: unless-stopped
+    cpus: 3.0
+    cpu_shares: 128
+    mem_limit: 3g
+    memswap_limit: 3g
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      CONFERENCE_PRIVATE_IP: ${CONFERENCE_PRIVATE_IP:?Set the Conference VPC address}
+      WHISPER_KEY: ${WHISPER_KEY:-}
+    ports:
+      - '${RECORDER_PRIVATE_IP:-127.0.0.1}:8091:8091'
+    volumes:
+      - recorder-activity:/activity:ro
 
 volumes:
+  recorder-activity:
   jitsi-jibri:
   conference-recordings:
